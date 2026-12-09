@@ -1167,6 +1167,9 @@ module otbn
     .rst_ni                      (rst_n),
 
     .start_i                     (start),
+    // Allowed until the IMEM digest check is connected.
+    .imem_chk_req_o              (),
+    .exec_allowed_i              (MuBi4True),
     .secure_wipe_running_o       (busy_secure_wipe),
     .secure_wipe_done_o          (secure_wipe_done),
 

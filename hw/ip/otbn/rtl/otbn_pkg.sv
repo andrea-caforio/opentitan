@@ -786,20 +786,20 @@ package otbn_pkg;
   } otbn_state_e;
 
   // States for start_stop_controller
-  // Encoding generated at commit 8e0414b5fc using Python 3.10.19 with:
+  // Encoding generated at commit 9e3b5fcdef using Python 3.14.4 with:
   // $ ./util/design/sparse-fsm-encode.py --language=sv \
-  //     --seed 573771984 --distance 3 --states 10 --bits 8
+  //     --seed 1209202613 --distance 3 --states 11 --bits 8
   //
   // Hamming distance histogram:
   //
   //  0: --
   //  1: --
   //  2: --
-  //  3: |||||||||||||||||||| (31.11%)
-  //  4: |||||||||||||||||||| (31.11%)
-  //  5: |||||||||||| (20.00%)
-  //  6: |||||||| (13.33%)
-  //  7: || (4.44%)
+  //  3: ||||||||||||||||| (30.91%)
+  //  4: |||||||||||||||||||| (36.36%)
+  //  5: |||||||||| (18.18%)
+  //  6: ||||| (9.09%)
+  //  7: ||| (5.45%)
   //  8: --
   //
   // Minimum Hamming distance: 3
@@ -809,16 +809,17 @@ package otbn_pkg;
   //
   localparam int StateStartStopWidth = 8;
   typedef enum logic [StateStartStopWidth-1:0] {
-    OtbnStartStopStateInitial             = 8'b10100111,
-    OtbnStartStopStateHalt                = 8'b00000001,
-    OtbnStartStopStateUrndRefresh         = 8'b11110010,
-    OtbnStartStopStateRunning             = 8'b01110111,
-    OtbnStartStopSecureWipeWdrUrnd        = 8'b10010000,
-    OtbnStartStopSecureWipeAccModBaseUrnd = 8'b10001110,
-    OtbnStartStopSecureWipeExtIsprsUrnd   = 8'b00110100,
-    OtbnStartStopSecureWipeAllZero        = 8'b01111000,
-    OtbnStartStopSecureWipeComplete       = 8'b10101001,
-    OtbnStartStopStateLocked              = 8'b01101101
+    OtbnStartStopStateInitial             = 8'b00110010,
+    OtbnStartStopStateHalt                = 8'b10110111,
+    OtbnStartStopStateUrndRefresh         = 8'b10001000,
+    OtbnStartStopStateWaitImemChk         = 8'b01000000,
+    OtbnStartStopStateRunning             = 8'b11010011,
+    OtbnStartStopSecureWipeWdrUrnd        = 8'b01110001,
+    OtbnStartStopSecureWipeAccModBaseUrnd = 8'b11011101,
+    OtbnStartStopSecureWipeExtIsprsUrnd   = 8'b01010110,
+    OtbnStartStopSecureWipeAllZero        = 8'b01111100,
+    OtbnStartStopSecureWipeComplete       = 8'b11101010,
+    OtbnStartStopStateLocked              = 8'b10000110
   } otbn_start_stop_state_e;
 
 // Encoding generated with:

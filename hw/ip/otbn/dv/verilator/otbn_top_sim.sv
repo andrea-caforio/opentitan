@@ -80,6 +80,8 @@ module otbn_top_sim (
     .rst_ni                      ( IO_RST_N                   ),
 
     .start_i                     ( otbn_start_r               ),
+    .imem_chk_req_o              (                            ),
+    .exec_allowed_i              ( prim_mubi_pkg::MuBi4True   ),
     .secure_wipe_running_o       ( secure_wipe_running        ),
     .secure_wipe_done_o          ( secure_wipe_done           ),
 

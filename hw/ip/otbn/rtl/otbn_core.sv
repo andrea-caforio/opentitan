@@ -50,6 +50,10 @@ module otbn_core
   input logic rst_ni,
 
   input  logic start_i,               // start the operation
+  // The IMEM digest check is requested once the URND is reseeded and allows the execution to
+  // begin.
+  output logic                  imem_chk_req_o,
+  input  prim_mubi_pkg::mubi4_t exec_allowed_i,
   output logic secure_wipe_running_o, // the core is securely wiping its internal state
   output logic secure_wipe_done_o,    // pulse in the last cycle of a secure wipe
 
@@ -421,6 +425,8 @@ module otbn_core
 
     .start_i,
     .escalate_en_i(start_stop_escalate_en),
+    .imem_chk_req_o,
+    .exec_allowed_i,
 
     .controller_start_o(controller_start),
 

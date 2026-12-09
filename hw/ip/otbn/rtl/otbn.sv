@@ -189,6 +189,7 @@ module otbn
   // we are not locked). In addition, OTBN may not be gated when it is paused so a RESUME command
   // can be properly detected.
   logic idle;
+  logic imem_chk_busy;
   logic otbn_dmem_scramble_key_req_busy, otbn_imem_scramble_key_req_busy;
 
   // Inter-module signals ======================================================
@@ -200,7 +201,8 @@ module otbn
   ) u_prim_mubi4_sender (
     .clk_i,
     .rst_ni,
-    .mubi_i(mubi4_bool_to_mubi(idle)),
+    // A KMAC session of the IMEM digest check that terminates after a lock keeps OTBN busy.
+    .mubi_i(mubi4_bool_to_mubi(idle & ~imem_chk_busy)),
     .mubi_o(idle_o)
   );
 
@@ -281,6 +283,12 @@ module otbn
   logic [ImemIndexWidth-1:0] imem_index_core;
   logic [38:0] imem_rdata_core;
   logic imem_rvalid_core;
+
+  // The IMEM digest check reads IMEM through the core side while it is busy.
+  logic imem_req_chk, imem_req_chk_q;
+  logic [ImemIndexWidth-1:0] imem_index_chk;
+  logic imem_req_core_side;
+  logic [ImemIndexWidth-1:0] imem_index_core_side;
 
   logic imem_req_bus;
   logic imem_dummy_response;
@@ -443,9 +451,16 @@ module otbn
   // OTBN is locked (OTBN is in a terminal state and the access is blanked).
   assign imem_access_core = status != StatusIdle;
 
-  assign imem_req   = imem_access_core ? imem_req_core        : imem_req_bus;
+  // The core does not fetch before the IMEM digest check has passed, so the check can use the
+  // core side of IMEM while it is busy.
+  assign imem_req_core_side   = imem_chk_busy ? imem_req_chk   : imem_req_core;
+  assign imem_index_core_side = imem_chk_busy ? imem_index_chk : imem_index_core;
+
+  `ASSERT(ImemChkNoCoreReq_A, imem_chk_busy |-> !imem_req_core)
+
+  assign imem_req   = imem_access_core ? imem_req_core_side   : imem_req_bus;
   assign imem_write = imem_access_core ? imem_write_core      : imem_write_bus;
-  assign imem_index = imem_access_core ? imem_index_core      : imem_index_bus;
+  assign imem_index = imem_access_core ? imem_index_core_side : imem_index_bus;
   assign imem_wdata = imem_access_core ? '0                   : imem_wdata_bus;
 
   assign imem_dummy_response     = imem_req_bus & imem_access_core;
@@ -490,9 +505,11 @@ module otbn
     if (!rst_ni) begin
       imem_rvalid_bus   <= 1'b0;
       imem_rdata_bus_en <= 1'b0;
+      imem_req_chk_q    <= 1'b0;
     end else begin
       imem_rvalid_bus   <= imem_req_bus & ~imem_write_bus;
       imem_rdata_bus_en <= ~imem_access_core;
+      imem_req_chk_q    <= imem_access_core & imem_req_chk;
     end
   end
   assign imem_rvalid_core = imem_access_core ? imem_rvalid : 1'b0;
@@ -780,13 +797,6 @@ module otbn
   assign set_crc = reg2hw.load_checksum.qe;
   assign crc_in = reg2hw.load_checksum.q;
   assign hw2reg.load_checksum.d = crc_out;
-
-  // The golden IMEM digest is not used yet.
-  // SEC_CM: EXP_IMEM_DIGEST.CONFIG.REGWEN
-  logic unused_reg2hw_exp_imem_digest;
-  assign unused_reg2hw_exp_imem_digest = ^{reg2hw.exp_imem_digest,
-                                           reg2hw.exp_imem_digest_len,
-                                           reg2hw.exp_imem_digest_skip};
 
   // Registers =================================================================
 
@@ -1148,6 +1158,81 @@ module otbn
     end
   end
 
+  // IMEM digest check =========================================================
+
+  // Before an execution started with a sensitive key, the digest of IMEM is checked against the
+  // golden digest. The core starts the execution, reseeds its URND and then requests the check. It
+  // does not fetch the first instruction before the check has passed.
+  // SEC_CM: EXP_IMEM_DIGEST.CONFIG.REGWEN
+  logic [7:0][31:0]   exp_imem_digest;
+  logic               imem_chk_req;
+  mubi4_t             imem_chk_exec_allowed;
+  logic               imem_chk_err, imem_chk_state_err, imem_chk_err_q;
+  logic               core_kmac_app_idle;
+  kmac_pkg::app_req_t kmac_app_req_core, kmac_app_req_chk;
+  kmac_pkg::app_rsp_t kmac_app_rsp_core;
+
+  for (genvar i = 0; i < 8; i++) begin : g_exp_imem_digest
+    assign exp_imem_digest[i] = reg2hw.exp_imem_digest[i].q;
+  end
+
+  otbn_imem_chk #(
+    .ImemSizeByte(ImemSizeByte)
+  ) u_otbn_imem_chk (
+    .clk_i,
+    .rst_ni          (rst_n),
+
+    .start_i         (start),
+    .req_i           (imem_chk_req),
+    .exec_allowed_o  (imem_chk_exec_allowed),
+
+    .sensitive_key_i (mubi4_t'(keymgr_sensitive_key)),
+
+    .exp_digest_i    (exp_imem_digest),
+    .exp_len_i       (reg2hw.exp_imem_digest_len.q),
+    .skip_i          (mubi4_t'(reg2hw.exp_imem_digest_skip.q)),
+
+    .locking_i       (locking),
+
+    .imem_req_o      (imem_req_chk),
+    .imem_index_o    (imem_index_chk),
+    .imem_rdata_i    (imem_rdata),
+    .imem_rvalid_i   (imem_rvalid_core),
+
+    .app_req_o       (kmac_app_req_chk),
+    .app_rsp_i       (kmac_app_i),
+
+    .core_kmac_idle_i(core_kmac_app_idle),
+
+    .busy_o          (imem_chk_busy),
+    .err_o           (imem_chk_err),
+    .state_err_o     (imem_chk_state_err)
+  );
+
+  // The KMAC app interface is shared with the core. The core cannot use it while the check is busy:
+  // it does not execute before the check has passed and the check waits for any session of the core
+  // to be terminated.
+  always_comb begin
+    kmac_app_rsp_core = kmac_app_i;
+    if (imem_chk_busy) begin
+      kmac_app_rsp_core.req_ready = 1'b0;
+      kmac_app_rsp_core.rsp_valid = 1'b0;
+    end
+  end
+
+  assign kmac_app_o = imem_chk_busy ? kmac_app_req_chk : kmac_app_req_core;
+
+  `ASSERT(ImemChkNoCoreKmacReq_A, imem_chk_busy |-> !kmac_app_req_core.req_valid)
+
+  // The errors of the check are fatal.
+  always_ff @(posedge clk_i or negedge rst_n) begin
+    if (!rst_n) begin
+      imem_chk_err_q <= 1'b0;
+    end else begin
+      imem_chk_err_q <= imem_chk_err | imem_chk_state_err;
+    end
+  end
+
   // OTBN Core =================================================================
 
   otbn_core #(
@@ -1167,9 +1252,8 @@ module otbn
     .rst_ni                      (rst_n),
 
     .start_i                     (start),
-    // Allowed until the IMEM digest check is connected.
-    .imem_chk_req_o              (),
-    .exec_allowed_i              (MuBi4True),
+    .imem_chk_req_o              (imem_chk_req),
+    .exec_allowed_i              (imem_chk_exec_allowed),
     .secure_wipe_running_o       (busy_secure_wipe),
     .secure_wipe_done_o          (secure_wipe_done),
 
@@ -1180,7 +1264,7 @@ module otbn
     .imem_req_o                  (imem_req_core),
     .imem_addr_o                 (imem_addr_core),
     .imem_rdata_i                (imem_rdata_core),
-    .imem_rvalid_i               (imem_rvalid_core),
+    .imem_rvalid_i               (imem_rvalid_core & ~imem_req_chk_q),
 
     .dmem_req_o                  (dmem_req_core),
     .dmem_write_o                (dmem_write_core),
@@ -1222,8 +1306,9 @@ module otbn
     .sideload_key_shares_i       (keymgr_key_i.key),
     .sideload_key_shares_valid_i ({2{keymgr_key_i.valid}}),
 
-    .kmac_app_req_o              (kmac_app_o),
-    .kmac_app_rsp_i              (kmac_app_i),
+    .kmac_app_req_o              (kmac_app_req_core),
+    .kmac_app_rsp_i              (kmac_app_rsp_core),
+    .kmac_app_idle_o             (core_kmac_app_idle),
 
     .keymgr_app_i                (keymgr_app_i),
     .keymgr_app_o                (keymgr_app_o)
@@ -1235,7 +1320,7 @@ module otbn
     lifecycle_escalation: lc_ctrl_pkg::lc_tx_test_true_loose(lc_escalate_en[0]),
     illegal_bus_access:   illegal_bus_access_q,
     bad_internal_state:   otbn_scramble_state_error | op_ctrl_state_error | missed_gnt_error_q |
-                          sensitive_key_err_q | sensitive_key_mubi_err_q,
+                          sensitive_key_err_q | sensitive_key_mubi_err_q | imem_chk_err_q,
     bus_intg_violation:   bus_intg_violation
   };
 
@@ -1491,6 +1576,24 @@ module otbn
   `ASSERT_PRIM_FSM_ERROR_TRIGGER_ALERT_IN(
     OtbnOpCtrlFsmCheck_A,
     u_otbn_op_ctrl.u_state_regs,
+    gen_alert_tx[AlertFatalIdx].u_prim_alert_sender.alert_req_i
+  )
+
+  `ASSERT_PRIM_FSM_ERROR_TRIGGER_ALERT_IN(
+    OtbnImemChkFsmCheck_A,
+    u_otbn_imem_chk.u_state_regs,
+    gen_alert_tx[AlertFatalIdx].u_prim_alert_sender.alert_req_i
+  )
+
+  `ASSERT_PRIM_COUNT_ERROR_TRIGGER_ALERT_IN(
+    OtbnImemChkWordCntAlertCheck_A,
+    u_otbn_imem_chk.u_word_count,
+    gen_alert_tx[AlertFatalIdx].u_prim_alert_sender.alert_req_i
+  )
+
+  `ASSERT_PRIM_COUNT_ERROR_TRIGGER_ALERT_IN(
+    OtbnImemChkBeatCntAlertCheck_A,
+    u_otbn_imem_chk.u_beat_count,
     gen_alert_tx[AlertFatalIdx].u_prim_alert_sender.alert_req_i
   )
 

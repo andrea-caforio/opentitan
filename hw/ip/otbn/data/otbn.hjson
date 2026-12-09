@@ -488,6 +488,20 @@
         fatal error.
       '''
     }
+    { name: "INSTRUCTION.MEM.DIGEST"
+      desc: '''
+        Before an execution started with a sensitive key, the SHA3-256 digest of the first
+        EXP_IMEM_DIGEST_LEN words of IMEM is computed through the KMAC app interface and compared
+        against EXP_IMEM_DIGEST. The first instruction is only fetched if they match, otherwise a
+        fatal error is raised.
+      '''
+    }
+    { name: "IMEM_CHK.FSM.SPARSE"
+      desc: "The IMEM digest check FSM uses a sparse state encoding."
+    }
+    { name: "IMEM_CHK.CTR.REDUN"
+      desc: "The IMEM word and digest beat counters of the IMEM digest check use prim_count."
+    }
     { name: "TLUL_FIFO.CTR.REDUN",
       desc: "The TL-UL response FIFO pointers are implemented with duplicate counters."
     }

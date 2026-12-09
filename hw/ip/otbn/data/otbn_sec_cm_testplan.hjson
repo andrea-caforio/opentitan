@@ -401,6 +401,28 @@
       tests: []
     }
     {
+      name: sec_cm_instruction_mem_digest
+      desc: "Verify the countermeasure(s) INSTRUCTION.MEM.DIGEST."
+      stage: V2S
+      tests: []
+    }
+    {
+      name: sec_cm_imem_chk_fsm_sparse
+      desc: '''Verify the countermeasure(s) IMEM_CHK.FSM.SPARSE.
+            This countermeasure is verified with a standardized test.
+            '''
+      stage: V2S
+      tests: ["otbn_sec_cm"]
+    }
+    {
+      name: sec_cm_imem_chk_ctr_redun
+      desc: '''Verify the countermeasure(s) IMEM_CHK.CTR.REDUN.
+            This countermeasure is verified with a standardized test.
+            '''
+      stage: V2S
+      tests: ["otbn_sec_cm"]
+    }
+    {
       name: sec_cm_tlul_fifo_ctr_redun
       desc: "Verify the countermeasure(s) TLUL_FIFO.CTR.REDUN."
       stage: V2S

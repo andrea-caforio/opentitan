@@ -317,6 +317,7 @@ module otbn_imem_chk #(
   logic [LenWidth-1:0] word_cnt;
   logic                word_cnt_err;
 
+  // SEC_CM: IMEM_CHK.CTR.REDUN
   prim_count #(
     .Width(LenWidth),
     .PossibleActions(prim_count_pkg::Clr | prim_count_pkg::Incr)
@@ -437,6 +438,7 @@ module otbn_imem_chk #(
   logic [BeatCntWidth-1:0] beat_cnt;
   logic                    beat_cnt_err;
 
+  // SEC_CM: IMEM_CHK.CTR.REDUN
   prim_count #(
     .Width(BeatCntWidth),
     .PossibleActions(prim_count_pkg::Clr | prim_count_pkg::Incr)

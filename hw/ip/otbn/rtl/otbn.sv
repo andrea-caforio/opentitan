@@ -1163,6 +1163,7 @@ module otbn
   // Before an execution started with a sensitive key, the digest of IMEM is checked against the
   // golden digest. The core starts the execution, reseeds its URND and then requests the check. It
   // does not fetch the first instruction before the check has passed.
+  // SEC_CM: INSTRUCTION.MEM.DIGEST
   // SEC_CM: EXP_IMEM_DIGEST.CONFIG.REGWEN
   logic [7:0][31:0]   exp_imem_digest;
   logic               imem_chk_req;

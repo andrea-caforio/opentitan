@@ -119,6 +119,7 @@ module otbn_core
   // KMAC application interface
   output kmac_pkg::app_req_t kmac_app_req_o,
   input  kmac_pkg::app_rsp_t kmac_app_rsp_i,
+  output logic               kmac_app_idle_o,
 
   // Keymgr application interface
   input  kmac_pkg::app_req_t keymgr_app_i,
@@ -1272,6 +1273,7 @@ module otbn_core
 
     .app_req_o(kmac_app_req_o),
     .app_rsp_i(kmac_app_rsp_i),
+    .idle_o   (kmac_app_idle_o),
 
     .ispr_kmac_status_wr_i   (ispr_kmac_status_wr),
     .ispr_kmac_status_wdata_i(ispr_kmac_status_wdata),

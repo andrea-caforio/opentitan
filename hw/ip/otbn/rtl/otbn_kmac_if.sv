@@ -42,6 +42,8 @@ module otbn_kmac_if
   // KMAC app interface
   output kmac_pkg::app_req_t app_req_o,
   input  kmac_pkg::app_rsp_t app_rsp_i,
+  // The interface has no session open and is ready to start a new one.
+  output logic               idle_o,
 
   // CSR write
   input  logic        ispr_kmac_status_wr_i,
@@ -396,6 +398,8 @@ module otbn_kmac_if
   end
 
   `PRIM_FLOP_SPARSE_FSM(u_state_regs, state_d, state_q, otbn_kmac_state_e, OtbnKmacIdle)
+
+  assign idle_o = state_q == OtbnKmacIdle;
 
   //////////////////////
   // Message selector //

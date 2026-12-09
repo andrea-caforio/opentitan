@@ -138,10 +138,25 @@ module otbn_imem_chk #(
     end
   end
 
+  // Control signals of the FSM.
+  logic send_cfg, send_msg, send_process;
+  logic read_lo, read_hi, capture_lo, capture_hi;
+  logic all_words_read;
+  logic hi_valid_d, hi_valid_q;
+
   always_comb begin
     state_d         = state_q;
     set_passed      = 1'b0;
     fsm_state_error = 1'b0;
+
+    send_cfg     = 1'b0;
+    send_msg     = 1'b0;
+    send_process = 1'b0;
+    read_lo      = 1'b0;
+    read_hi      = 1'b0;
+    capture_lo   = 1'b0;
+    capture_hi   = 1'b0;
+    hi_valid_d   = hi_valid_q;
 
     unique case (state_q)
       ImemChkIdle: begin
@@ -156,6 +171,55 @@ module otbn_imem_chk #(
           state_d = ImemChkIdle;
         end else if (req_i && core_kmac_idle_i) begin
           state_d = ImemChkSendCfg;
+        end
+      end
+      ImemChkSendCfg: begin
+        // Open the session with the SHA3-256 configuration. The request must be held until it is
+        // accepted, which may take as long as KMAC serves another app or SW.
+        send_cfg = 1'b1;
+        if (app_rsp_i.req_ready) begin
+          state_d = ImemChkReadLo;
+        end
+      end
+      ImemChkReadLo: begin
+        // Read the lower word of the next message beat, or end the message phase once all words
+        // have been sent. A length of zero hashes the empty message.
+        if (all_words_read) begin
+          state_d = ImemChkProcess;
+        end else begin
+          read_lo = 1'b1;
+          state_d = ImemChkReadHi;
+        end
+      end
+      ImemChkReadHi: begin
+        // The lower word arrives. Read the upper word if there is one, otherwise the beat only
+        // carries the lower word.
+        capture_lo = 1'b1;
+        hi_valid_d = !all_words_read;
+        if (all_words_read) begin
+          state_d = ImemChkSendMsg;
+        end else begin
+          read_hi = 1'b1;
+          state_d = ImemChkReadWait;
+        end
+      end
+      ImemChkReadWait: begin
+        // The upper word arrives.
+        capture_hi = 1'b1;
+        state_d    = ImemChkSendMsg;
+      end
+      ImemChkSendMsg: begin
+        // Send the message beat and hold it until it is accepted.
+        send_msg = 1'b1;
+        if (app_rsp_i.req_ready) begin
+          state_d = ImemChkReadLo;
+        end
+      end
+      ImemChkProcess: begin
+        // End the message phase with an empty last message.
+        send_process = 1'b1;
+        if (app_rsp_i.req_ready) begin
+          state_d = ImemChkReceive;
         end
       end
       ImemChkTerminalError: begin
@@ -194,15 +258,116 @@ module otbn_imem_chk #(
 
   assign exec_allowed_o = exec_allowed_q;
 
-  // The IMEM read, the KMAC session and the comparison are added in the following commits.
-  assign imem_req_o   = 1'b0;
-  assign imem_index_o = '0;
-  assign app_req_o    = kmac_pkg::APP_REQ_DEFAULT;
-  assign err_o        = 1'b0;
-  assign state_err_o  = fsm_state_error;
+  ///////////////
+  // IMEM read //
+  ///////////////
+
+  // Counts the IMEM words that have been read. It also provides the index of the next word.
+  logic [LenWidth-1:0] word_cnt;
+  logic                word_cnt_err;
+
+  prim_count #(
+    .Width(LenWidth),
+    .PossibleActions(prim_count_pkg::Clr | prim_count_pkg::Incr)
+  ) u_word_count (
+    .clk_i,
+    .rst_ni,
+    .clr_i             (chk_required),
+    .set_i             (1'b0),
+    .set_cnt_i         ('0),
+    .incr_en_i         (1'b1),
+    .decr_en_i         (1'b0),
+    .step_i            (LenWidth'(1)),
+    .commit_i          (chk_required || imem_req_o),
+    .cnt_o             (word_cnt),
+    .cnt_after_commit_o(),
+    .err_o             (word_cnt_err)
+  );
+
+  assign all_words_read = word_cnt == len_q;
+
+  assign imem_req_o   = read_lo || read_hi;
+  assign imem_index_o = word_cnt[ImemIndexWidth-1:0];
+
+  // A read returns its data in the following cycle. Check the integrity of the word as the core
+  // does when fetching an instruction. The scrambled memory suppresses rvalid on an integrity
+  // error it detects itself, so a missing rvalid is an error too.
+  logic [1:0] rdata_intg_err;
+  logic       rdata_err;
+
+  prim_secded_inv_39_32_dec u_rdata_intg_check (
+    .data_i    (imem_rdata_i),
+    .data_o    (),
+    .syndrome_o(),
+    .err_o     (rdata_intg_err)
+  );
+
+  assign rdata_err = (capture_lo || capture_hi) && (!imem_rvalid_i || |rdata_intg_err);
+
+  // The current message beat. The upper word is only valid if the beat carries two words.
+  logic [31:0] msg_lo_q, msg_hi_q;
+
+  always_ff @(posedge clk_i) begin
+    if (capture_lo) begin
+      msg_lo_q <= imem_rdata_i[31:0];
+    end
+    if (capture_hi) begin
+      msg_hi_q <= imem_rdata_i[31:0];
+    end
+  end
+
+  logic intg_err_d, intg_err_q;
+  assign intg_err_d = chk_required ? 1'b0 : (intg_err_q || rdata_err);
+
+  always_ff @(posedge clk_i or negedge rst_ni) begin
+    if (!rst_ni) begin
+      hi_valid_q <= 1'b0;
+      intg_err_q <= 1'b0;
+    end else begin
+      hi_valid_q <= hi_valid_d;
+      intg_err_q <= intg_err_d;
+    end
+  end
+
+  //////////////////
+  // KMAC request //
+  //////////////////
+
+  // SHA3-256 without XOF. The configuration is sent on both shares as otbn_kmac_if does.
+  localparam kmac_pkg::app_ses_config_t AppCfgSha3_256 = '{
+    prefix_mode: 1'b0,
+    mode:        kmac_pkg::AppSHA3,
+    kstrength:   sha3_pkg::L256,
+    en_xof:      1'b0
+  };
+
+  logic [kmac_pkg::MsgWidth-1:0] req_data_s0, req_data_s1;
+  logic [kmac_pkg::MsgStrbW-1:0] req_strb;
+
+  // The message is sent in the first share only, the second share is zero. The IMEM contents are
+  // not secret. A beat with a single word is the last data beat and has a partial strobe.
+  assign req_data_s0 = send_cfg ? kmac_pkg::MsgWidth'(AppCfgSha3_256) : {msg_hi_q, msg_lo_q};
+  assign req_data_s1 = send_cfg ? kmac_pkg::MsgWidth'(AppCfgSha3_256) : '0;
+  assign req_strb    = !send_msg  ? '0     :
+                       hi_valid_q ? 8'hFF :
+                                    8'h0F;
+
+  assign app_req_o = '{
+    req_valid: send_cfg || send_msg || send_process,
+    data_s0:   req_data_s0,
+    data_s1:   req_data_s1,
+    strb:      req_strb,
+    req_last:  send_process,
+    rsp_ready: 1'b0
+  };
+
+  // The response handling and the comparison are added in the following commit.
+  assign err_o       = intg_err_q;
+  assign state_err_o = fsm_state_error || word_cnt_err;
 
   logic unused_signals;
-  assign unused_signals = ^{exp_digest_i, imem_rdata_i, imem_rvalid_i, app_rsp_i, len_q};
+  assign unused_signals = ^{exp_digest_i, app_rsp_i.rsp_valid, app_rsp_i.digest_s0,
+                            app_rsp_i.digest_s1, app_rsp_i.error, app_rsp_i.rsp_finish};
 
   `ASSERT(ImemChkNoExecWhileBusy_A, busy_o |-> mubi4_test_false_strict(exec_allowed_o))
 

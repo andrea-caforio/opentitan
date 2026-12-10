@@ -2498,6 +2498,34 @@ opentitan_test(
     ],
 )
 
+opentitan_test(
+    name = "keymgr_dpe_otbn_imem_digest_test",
+    srcs = ["keymgr_dpe_otbn_imem_digest_test.c"],
+    # The IMEM digest check is neither in silicon nor in QEMU.
+    exec_env = {
+        "//hw/top_earlgrey:fpga_cw340_rom_with_fake_keys": None,
+        "//hw/top_earlgrey:sim_verilator": None,
+    },
+    verilator = verilator_params(timeout = "eternal"),
+    deps = [
+        "//hw/top:kmac_c_regs",
+        "//hw/top:otbn_c_regs",
+        "//hw/top/dt",
+        "//sw/device/lib/base:memory",
+        "//sw/device/lib/base:mmio",
+        "//sw/device/lib/base:multibits",
+        "//sw/device/lib/dif:keymgr_dpe",
+        "//sw/device/lib/dif:kmac",
+        "//sw/device/lib/dif:otbn",
+        "//sw/device/lib/runtime:log",
+        "//sw/device/lib/testing:keymgr_dpe_testutils",
+        "//sw/device/lib/testing:otbn_testutils",
+        "//sw/device/lib/testing/test_framework:ottf_alerts",
+        "//sw/device/lib/testing/test_framework:ottf_main",
+        "//sw/otbn/keymgr:keymgr_test",
+    ],
+)
+
 otp_json(
     name = "otp_ctrl_descrambling_otp_json",
     partitions = [

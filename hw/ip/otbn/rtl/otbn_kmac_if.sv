@@ -508,10 +508,12 @@ module otbn_kmac_if
     end
   end
 
-  // Integrity is only checked when message data is exposed to interface.
+  // Integrity is only checked when message data is exposed to interface. A secure wipe may overwrite
+  // a pending message beat with random data, but the resulting digest is discarded.
   logic req_msg_intg_violation_error;
   assign req_msg_intg_violation_error =
-      req_msg_intg_violation_error_raw && (req_data_sel == ReqDataMsg) && app_req_o.req_valid;
+      req_msg_intg_violation_error_raw && (req_data_sel == ReqDataMsg) && app_req_o.req_valid &&
+      !sec_wipe_detected;
 
   // Process command is sent once handshake occurred.
   assign process_req_sent = send_process_req & app_rsp_i.req_ready;

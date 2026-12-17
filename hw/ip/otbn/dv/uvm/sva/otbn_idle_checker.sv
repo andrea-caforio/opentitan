@@ -23,6 +23,7 @@ module otbn_idle_checker
   input logic [7:0] status_q_i,
   input logic locking_i,
   input logic busy_secure_wipe,
+  input logic kmac_app_idle_i,
   input logic [38:0] imem_rdata_bus,
   input logic [ExtWLEN-1:0] dmem_rdata_bus
 );
@@ -141,6 +142,9 @@ module otbn_idle_checker
   //    (NotIdleIfLockedAndRotatingKeys_A) and idle should be true if neither key rotation nor
   //    secure wipe are busy (IdleIfLockedAndNotRotatingKeys_A).
   //
+  //  - An open KMAC session keeps idle false (NotIdleIfKmacSessionOpen_A), so the two checks for
+  //    idle being true above do not apply while one is open.
+  //
   //  - We should never start a new key request once STATUS has value LOCKED
   //    (NoStartKeyRotationWhenLocked_A)
   //
@@ -159,17 +163,21 @@ module otbn_idle_checker
   //    nor locked but the idle_o signal is not high. This is probably a (minor) RTL bug. When it is
   //    fixed, we can strengthen this check again to disallow a the single cycle mismatch.
   logic running_or_locked;
+  logic kmac_app_idle_q;
   logic missing_idle_d, missing_idle_q;
   assign running_or_locked = running_qq ||
                              busy_secure_wipe ||
                              status_q_i == otbn_pkg::StatusLocked ||
                              status_q_i == otbn_pkg::StatusPaused;
-  assign missing_idle_d = !running_or_locked && (idle_o_i != prim_mubi_pkg::MuBi4True);
+  assign missing_idle_d = !running_or_locked && kmac_app_idle_q &&
+                          (idle_o_i != prim_mubi_pkg::MuBi4True);
   always_ff @(posedge clk_i or negedge rst_ni) begin
     if (!rst_ni) begin
-      missing_idle_q <= 1'b0;
+      missing_idle_q  <= 1'b0;
+      kmac_app_idle_q <= 1'b0;
     end else begin
-      missing_idle_q <= missing_idle_d;
+      missing_idle_q  <= missing_idle_d;
+      kmac_app_idle_q <= kmac_app_idle_i;
     end
   end
 
@@ -184,7 +192,11 @@ module otbn_idle_checker
           // component causes the condition to become true, it can take one or two cycles for `idle`
           // to become true.
           ((status_q_i == otbn_pkg::StatusLocked) && !keys_busy && !busy_secure_wipe) |-> ##[1:2]
-          (idle_o_i == prim_mubi_pkg::MuBi4True))
+          (idle_o_i == prim_mubi_pkg::MuBi4True || !kmac_app_idle_q))
+
+  // OTBN must not be clock gated while a KMAC session is open.
+  `ASSERT(NotIdleIfKmacSessionOpen_A,
+          !kmac_app_idle_i |=> (idle_o_i == prim_mubi_pkg::MuBi4False))
 
   `ASSERT(NoStartKeyRotationWhenLocked_A,
           (status_q_i == otbn_pkg::StatusLocked) |=> !$rose(keys_busy))

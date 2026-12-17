@@ -189,6 +189,7 @@ module otbn
   // we are not locked). In addition, OTBN may not be gated when it is paused so a RESUME command
   // can be properly detected.
   logic idle;
+  logic kmac_app_idle;
   logic otbn_dmem_scramble_key_req_busy, otbn_imem_scramble_key_req_busy;
 
   // Inter-module signals ======================================================
@@ -200,7 +201,8 @@ module otbn
   ) u_prim_mubi4_sender (
     .clk_i,
     .rst_ni,
-    .mubi_i(mubi4_bool_to_mubi(idle)),
+    // A KMAC session may still be terminating after a secure wipe.
+    .mubi_i(mubi4_bool_to_mubi(idle & kmac_app_idle)),
     .mubi_o(idle_o)
   );
 
@@ -1221,6 +1223,7 @@ module otbn
 
     .kmac_app_req_o              (kmac_app_o),
     .kmac_app_rsp_i              (kmac_app_i),
+    .kmac_app_idle_o             (kmac_app_idle),
 
     .keymgr_app_i                (keymgr_app_i),
     .keymgr_app_o                (keymgr_app_o)

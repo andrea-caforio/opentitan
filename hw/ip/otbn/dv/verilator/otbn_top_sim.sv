@@ -136,6 +136,7 @@ module otbn_top_sim (
 
     .kmac_app_req_o(    ),
     .kmac_app_rsp_i( '0 ),
+    .kmac_app_idle_o(   ),
 
     .keymgr_app_i( '0 ),
     .keymgr_app_o(    )

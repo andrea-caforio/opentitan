@@ -34,6 +34,7 @@ module otbn_bind;
     .status_q_i(status),
     .locking_i (locking),
     .busy_secure_wipe,
+    .kmac_app_idle_i(kmac_app_idle),
 
     .imem_rdata_bus(imem_rdata_bus),
     .dmem_rdata_bus(dmem_rdata_bus)

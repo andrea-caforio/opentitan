@@ -50,6 +50,13 @@ module otbn_core
   input logic rst_ni,
 
   input  logic start_i,               // start the operation
+
+  // IMEM digest check
+  input  prim_mubi_pkg::mubi4_t sensitive_key_i, // sampled with start_i
+  input  prim_mubi_pkg::mubi4_t exp_imem_digest_skip_i,
+  input  logic [7:0][31:0]      exp_imem_digest_i,
+  input  logic [12:0]           exp_imem_digest_len_i,
+
   output logic secure_wipe_running_o, // the core is securely wiping its internal state
   output logic secure_wipe_done_o,    // pulse in the last cycle of a secure wipe
 
@@ -409,6 +416,28 @@ module otbn_core
   logic keymgr_reg_intg_violation_err;
   logic keymgr_state_err_d, keymgr_state_err;
 
+  // IMEM digest check
+  logic                     imem_chk_req, imem_chk_busy;
+  mubi4_t                   imem_chk_exec_allowed;
+  logic                     imem_chk_err_d, imem_chk_err;
+  logic                     imem_chk_imem_req, insn_fetch_imem_req;
+  logic [ImemAddrWidth-3:0] imem_chk_imem_index;
+  logic [ImemAddrWidth-1:0] insn_fetch_imem_addr;
+  logic                     insn_fetch_rvalid;
+
+  logic               chk_kmac_ctrl_wr,        kmac_if_ctrl_wr;
+  logic [31:0]        chk_kmac_ctrl_wdata,     kmac_if_ctrl_wdata;
+  logic               chk_kmac_cfg_wr,         kmac_if_cfg_wr;
+  logic [31:0]        chk_kmac_cfg_wdata,      kmac_if_cfg_wdata;
+  logic               chk_kmac_strb_wr,        kmac_if_strb_wr;
+  logic [31:0]        chk_kmac_strb_wdata,     kmac_if_strb_wdata;
+  logic               chk_kmac_data_s0_wr,     kmac_if_data_s0_wr;
+  logic [ExtWLEN-1:0] chk_kmac_data_s0_wdata,  kmac_if_data_s0_wdata;
+  logic               chk_kmac_data_s1_wr,     kmac_if_data_s1_wr;
+  logic [ExtWLEN-1:0] chk_kmac_data_s1_wdata,  kmac_if_data_s1_wdata;
+  logic               chk_kmac_data_rd;
+  logic               kmac_if_data_s0_rd, kmac_if_data_s1_rd;
+
   logic req_sec_wipe_urnd_keys_q;
 
   // Start stop control start OTBN execution when requested and deals with any pre start or post
@@ -422,9 +451,8 @@ module otbn_core
     .start_i,
     .escalate_en_i(start_stop_escalate_en),
 
-    // TODO: Connect the IMEM digest check.
-    .imem_chk_req_o(),
-    .exec_allowed_i(MuBi4True),
+    .imem_chk_req_o(imem_chk_req),
+    .exec_allowed_i(imem_chk_exec_allowed),
 
     .controller_start_o(controller_start),
 
@@ -489,10 +517,10 @@ module otbn_core
     .rst_ni,
 
     // Instruction memory interface
-    .imem_req_o,
-    .imem_addr_o,
+    .imem_req_o   (insn_fetch_imem_req),
+    .imem_addr_o  (insn_fetch_imem_addr),
     .imem_rdata_i,
-    .imem_rvalid_i,
+    .imem_rvalid_i(insn_fetch_rvalid),
 
     // Instruction to fetch
     .insn_fetch_req_addr_i     (insn_fetch_req_addr),
@@ -790,6 +818,7 @@ module otbn_core
       mac_bignum_state_error            <= '0;
       mai_state_err                     <= '0;
       kmac_state_err                    <= '0;
+      imem_chk_err                      <= '0;
       keymgr_state_err                  <= '0;
     end else begin
       urnd_all_zero                     <= urnd_all_zero_d;
@@ -801,6 +830,7 @@ module otbn_core
       mac_bignum_state_error            <= mac_bignum_state_error_d;
       mai_state_err                     <= mai_state_err_d;
       kmac_state_err                    <= kmac_state_err_d;
+      imem_chk_err                      <= imem_chk_err_d;
       keymgr_state_err                  <= keymgr_state_err_d;
     end
   end
@@ -818,6 +848,7 @@ module otbn_core
                            mubi_err,
                            mai_state_err,
                            kmac_state_err,
+                           imem_chk_err,
                            keymgr_state_err},
     reg_intg_violation:  |{controller_err_bits.reg_intg_violation,
                            non_controller_reg_intg_violation},
@@ -861,7 +892,7 @@ module otbn_core
                                        rf_base_spurious_we_err, lsu_rdata_err,
                                        insn_fetch_err, non_controller_reg_intg_violation,
                                        insn_addr_err, mac_bignum_state_error, mai_state_err,
-                                       kmac_state_err, keymgr_state_err}));
+                                       kmac_state_err, imem_chk_err, keymgr_state_err}));
 
   assign controller_recov_escalate_en =
       mubi4_bool_to_mubi(|{rnd_rep_err, rnd_fips_err});
@@ -873,7 +904,7 @@ module otbn_core
                                        predec_error, lsu_rdata_err, insn_fetch_err,
                                        mac_bignum_state_error,
                                        controller_fatal_err, insn_addr_err, mai_state_err,
-                                       kmac_state_err, keymgr_state_err}));
+                                       kmac_state_err, imem_chk_err, keymgr_state_err}));
 
   // Signal error if MuBi input signals take on invalid values as this means something bad is
   // happening. The explicit error detection is required as the mubi4_or_hi operations above
@@ -1271,6 +1302,71 @@ module otbn_core
     );
   end
 
+  // SEC_CM: INSTRUCTION.MEM.DIGEST
+  otbn_imem_chk #(
+    .ImemSizeByte(ImemSizeByte)
+  ) u_otbn_imem_chk (
+    .clk_i,
+    .rst_ni,
+
+    .start_i,
+    .req_i         (imem_chk_req),
+    .exec_allowed_o(imem_chk_exec_allowed),
+
+    .sensitive_key_i,
+    .skip_i      (exp_imem_digest_skip_i),
+    .exp_digest_i(exp_imem_digest_i),
+    .exp_len_i   (exp_imem_digest_len_i),
+
+    .busy_o       (imem_chk_busy),
+    .imem_req_o   (imem_chk_imem_req),
+    .imem_index_o (imem_chk_imem_index),
+    .imem_rdata_i,
+    .imem_rvalid_i,
+
+    .kmac_ctrl_wr_o      (chk_kmac_ctrl_wr),
+    .kmac_ctrl_wdata_o   (chk_kmac_ctrl_wdata),
+    .kmac_cfg_wr_o       (chk_kmac_cfg_wr),
+    .kmac_cfg_wdata_o    (chk_kmac_cfg_wdata),
+    .kmac_strb_wr_o      (chk_kmac_strb_wr),
+    .kmac_strb_wdata_o   (chk_kmac_strb_wdata),
+    .kmac_data_s0_wr_o   (chk_kmac_data_s0_wr),
+    .kmac_data_s0_wdata_o(chk_kmac_data_s0_wdata),
+    .kmac_data_s1_wr_o   (chk_kmac_data_s1_wr),
+    .kmac_data_s1_wdata_o(chk_kmac_data_s1_wdata),
+    .kmac_data_rd_o      (chk_kmac_data_rd),
+    .kmac_status_rdata_i (ispr_kmac_status_rdata),
+    .kmac_strb_rdata_i   (ispr_kmac_strb_rdata),
+    .kmac_data_s0_rdata_i(ispr_kmac_data_s0_rdata),
+    .kmac_data_s1_rdata_i(ispr_kmac_data_s1_rdata),
+
+    .err_o(imem_chk_err_d)
+  );
+
+  // No instruction executes before the check has passed, so it can use IMEM and the KMAC interface.
+  assign imem_req_o        = imem_chk_busy ? imem_chk_imem_req            : insn_fetch_imem_req;
+  assign imem_addr_o       = imem_chk_busy ? {imem_chk_imem_index, 2'b00} : insn_fetch_imem_addr;
+  assign insn_fetch_rvalid = imem_rvalid_i & ~imem_chk_busy;
+
+  assign kmac_if_ctrl_wr       = imem_chk_req ? chk_kmac_ctrl_wr       : ispr_kmac_ctrl_wr;
+  assign kmac_if_ctrl_wdata    = imem_chk_req ? chk_kmac_ctrl_wdata    : ispr_kmac_ctrl_wdata;
+  assign kmac_if_cfg_wr        = imem_chk_req ? chk_kmac_cfg_wr        : ispr_kmac_cfg_wr;
+  assign kmac_if_cfg_wdata     = imem_chk_req ? chk_kmac_cfg_wdata     : ispr_kmac_cfg_wdata;
+  assign kmac_if_strb_wr       = imem_chk_req ? chk_kmac_strb_wr       : ispr_kmac_strb_wr;
+  assign kmac_if_strb_wdata    = imem_chk_req ? chk_kmac_strb_wdata    : ispr_kmac_strb_wdata;
+  assign kmac_if_data_s0_wr    = imem_chk_req ? chk_kmac_data_s0_wr    : ispr_kmac_data_s0_wr;
+  assign kmac_if_data_s0_wdata = imem_chk_req ? chk_kmac_data_s0_wdata : ispr_kmac_data_s0_wdata;
+  assign kmac_if_data_s1_wr    = imem_chk_req ? chk_kmac_data_s1_wr    : ispr_kmac_data_s1_wr;
+  assign kmac_if_data_s1_wdata = imem_chk_req ? chk_kmac_data_s1_wdata : ispr_kmac_data_s1_wdata;
+  assign kmac_if_data_s0_rd    = imem_chk_req ? chk_kmac_data_rd       : ispr_kmac_data_s0_rd;
+  assign kmac_if_data_s1_rd    = imem_chk_req ? chk_kmac_data_rd       : ispr_kmac_data_s1_rd;
+
+  `ASSERT(ImemChkNoInsnFetch_A, imem_chk_busy |-> !insn_fetch_imem_req && !insn_fetch_req_valid)
+  `ASSERT(ImemChkNoIsprKmacAccess_A,
+          imem_chk_req |-> !(|{ispr_kmac_status_wr, ispr_kmac_ctrl_wr, ispr_kmac_cfg_wr,
+                               ispr_kmac_strb_wr, ispr_kmac_data_s0_wr, ispr_kmac_data_s1_wr,
+                               ispr_kmac_data_s0_rd, ispr_kmac_data_s1_rd}))
+
   otbn_kmac_if u_otbn_kmac_if (
     .clk_i,
     .rst_ni,
@@ -1281,25 +1377,25 @@ module otbn_core
 
     .ispr_kmac_status_wr_i   (ispr_kmac_status_wr),
     .ispr_kmac_status_wdata_i(ispr_kmac_status_wdata),
-    .ispr_kmac_ctrl_wr_i     (ispr_kmac_ctrl_wr),
-    .ispr_kmac_ctrl_wdata_i  (ispr_kmac_ctrl_wdata),
-    .ispr_kmac_cfg_wr_i      (ispr_kmac_cfg_wr),
-    .ispr_kmac_cfg_wdata_i   (ispr_kmac_cfg_wdata),
-    .ispr_kmac_strb_wr_i     (ispr_kmac_strb_wr),
-    .ispr_kmac_strb_wdata_i  (ispr_kmac_strb_wdata),
+    .ispr_kmac_ctrl_wr_i     (kmac_if_ctrl_wr),
+    .ispr_kmac_ctrl_wdata_i  (kmac_if_ctrl_wdata),
+    .ispr_kmac_cfg_wr_i      (kmac_if_cfg_wr),
+    .ispr_kmac_cfg_wdata_i   (kmac_if_cfg_wdata),
+    .ispr_kmac_strb_wr_i     (kmac_if_strb_wr),
+    .ispr_kmac_strb_wdata_i  (kmac_if_strb_wdata),
 
     .ispr_kmac_status_rdata_o(ispr_kmac_status_rdata),
     .ispr_kmac_cfg_rdata_o   (ispr_kmac_cfg_rdata),
     .ispr_kmac_strb_rdata_o  (ispr_kmac_strb_rdata),
 
-    .ispr_kmac_data_s0_wr_i   (ispr_kmac_data_s0_wr),
-    .ispr_kmac_data_s0_wdata_i(ispr_kmac_data_s0_wdata),
-    .ispr_kmac_data_s1_wr_i   (ispr_kmac_data_s1_wr),
-    .ispr_kmac_data_s1_wdata_i(ispr_kmac_data_s1_wdata),
+    .ispr_kmac_data_s0_wr_i   (kmac_if_data_s0_wr),
+    .ispr_kmac_data_s0_wdata_i(kmac_if_data_s0_wdata),
+    .ispr_kmac_data_s1_wr_i   (kmac_if_data_s1_wr),
+    .ispr_kmac_data_s1_wdata_i(kmac_if_data_s1_wdata),
 
-    .ispr_kmac_data_s0_rd_i   (ispr_kmac_data_s0_rd),
+    .ispr_kmac_data_s0_rd_i   (kmac_if_data_s0_rd),
     .ispr_kmac_data_s0_rdata_o(ispr_kmac_data_s0_rdata),
-    .ispr_kmac_data_s1_rd_i   (ispr_kmac_data_s1_rd),
+    .ispr_kmac_data_s1_rd_i   (kmac_if_data_s1_rd),
     .ispr_kmac_data_s1_rdata_o(ispr_kmac_data_s1_rdata),
 
     .sec_wipe_running_i          (secure_wipe_running_o),

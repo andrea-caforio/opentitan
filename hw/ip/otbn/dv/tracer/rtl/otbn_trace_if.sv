@@ -440,9 +440,13 @@ interface otbn_trace_if
 
   end
 
-  assign ispr_write[IsprKmacDataS0] = u_otbn_kmac_if.ispr_kmac_data_s0_wr_i ||
+  // Accesses of the IMEM digest check are not traced.
+  logic kmac_sw_access;
+  assign kmac_sw_access = !u_otbn_imem_chk.req_i;
+
+  assign ispr_write[IsprKmacDataS0] = (u_otbn_kmac_if.ispr_kmac_data_s0_wr_i && kmac_sw_access) ||
                                       u_otbn_kmac_if.sec_wipe_ispr_kmac_data_s0_i;
-  assign ispr_write[IsprKmacDataS1] = u_otbn_kmac_if.ispr_kmac_data_s1_wr_i ||
+  assign ispr_write[IsprKmacDataS1] = (u_otbn_kmac_if.ispr_kmac_data_s1_wr_i && kmac_sw_access) ||
                                       u_otbn_kmac_if.sec_wipe_ispr_kmac_data_s1_i;
 
   // A write can clear certain bits.
@@ -451,17 +455,17 @@ interface otbn_trace_if
                                             u_otbn_kmac_if.ispr_kmac_status_wdata_i};
 
   // There is no direct secure wipe.
-  assign ispr_write[IsprKmacCtrl]      = u_otbn_kmac_if.ispr_kmac_ctrl_wr_i;
+  assign ispr_write[IsprKmacCtrl]      = u_otbn_kmac_if.ispr_kmac_ctrl_wr_i && kmac_sw_access;
   assign ispr_write_data[IsprKmacCtrl] = {{(WLEN - 32'd32){1'b0}},
                                           u_otbn_kmac_if.ispr_kmac_ctrl_wdata_i};
 
   // There is no direct secure wipe.
-  assign ispr_write[IsprKmacCfg]       = u_otbn_kmac_if.ispr_kmac_cfg_wr_i;
+  assign ispr_write[IsprKmacCfg]       = u_otbn_kmac_if.ispr_kmac_cfg_wr_i && kmac_sw_access;
   assign ispr_write_data[IsprKmacCfg]  = {{(WLEN - 32'd32){1'b0}},
                                           u_otbn_kmac_if.ispr_kmac_cfg_wdata_i};
 
   // There is no direct secure wipe.
-  assign ispr_write[IsprKmacStrb]      = u_otbn_kmac_if.ispr_kmac_strb_wr_i;
+  assign ispr_write[IsprKmacStrb]      = u_otbn_kmac_if.ispr_kmac_strb_wr_i && kmac_sw_access;
   assign ispr_write_data[IsprKmacStrb] = {{(WLEN - 32'd32){1'b0}},
                                           u_otbn_kmac_if.ispr_kmac_strb_wdata_i};
 

@@ -783,12 +783,11 @@ module otbn
   assign crc_in = reg2hw.load_checksum.q;
   assign hw2reg.load_checksum.d = crc_out;
 
-  // The golden IMEM digest is not used yet.
   // SEC_CM: EXP_IMEM_DIGEST.CONFIG.REGWEN
-  logic unused_reg2hw_exp_imem_digest;
-  assign unused_reg2hw_exp_imem_digest = ^{reg2hw.exp_imem_digest,
-                                           reg2hw.exp_imem_digest_len,
-                                           reg2hw.exp_imem_digest_skip};
+  logic [7:0][31:0] exp_imem_digest;
+  for (genvar i = 0; i < 8; i++) begin : g_exp_imem_digest
+    assign exp_imem_digest[i] = reg2hw.exp_imem_digest[i].q;
+  end
 
   // Registers =================================================================
 
@@ -1169,6 +1168,12 @@ module otbn
     .rst_ni                      (rst_n),
 
     .start_i                     (start),
+
+    .sensitive_key_i             (mubi4_t'(keymgr_sensitive_key)),
+    .exp_imem_digest_skip_i      (mubi4_t'(reg2hw.exp_imem_digest_skip.q)),
+    .exp_imem_digest_i           (exp_imem_digest),
+    .exp_imem_digest_len_i       (reg2hw.exp_imem_digest_len.q),
+
     .secure_wipe_running_o       (busy_secure_wipe),
     .secure_wipe_done_o          (secure_wipe_done),
 
@@ -1497,6 +1502,18 @@ module otbn
   `ASSERT_PRIM_FSM_ERROR_TRIGGER_ALERT_IN(
     OtbnKmacFsmCheck_A,
     u_otbn_core.u_otbn_kmac_if.u_state_regs,
+    gen_alert_tx[AlertFatalIdx].u_prim_alert_sender.alert_req_i
+  )
+
+  `ASSERT_PRIM_FSM_ERROR_TRIGGER_ALERT_IN(
+    OtbnImemChkFsmCheck_A,
+    u_otbn_core.u_otbn_imem_chk.u_state_regs,
+    gen_alert_tx[AlertFatalIdx].u_prim_alert_sender.alert_req_i
+  )
+
+  `ASSERT_PRIM_COUNT_ERROR_TRIGGER_ALERT_IN(
+    OtbnImemChkCntAlertCheck_A,
+    u_otbn_core.u_otbn_imem_chk.u_count,
     gen_alert_tx[AlertFatalIdx].u_prim_alert_sender.alert_req_i
   )
 

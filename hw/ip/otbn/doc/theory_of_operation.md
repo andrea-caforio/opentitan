@@ -434,7 +434,7 @@ This way, no alert is generated without setting an error code somewhere.
     <tr>
       <td><code>REG_INTG_VIOLATION</code></td>
       <td>fatal</td>
-      <td>Data read from a GPR or WDR failed the integrity checks.</td>
+      <td>Data read from a GPR or WDR, or an IMEM word hashed by the <a href="#imem-digest-check">IMEM digest check</a>, failed the integrity checks.</td>
     </tr>
     <tr>
       <td><code>BUS_INTG_VIOLATION</code></td>
@@ -492,7 +492,7 @@ An incoming life cycle escalation is a fatal error of type `lifecycle_escalation
 
 OTBN exposes a single-bit `idle_o` signal, intended to be used by the clock manager to clock-gate the block when it is not in use.
 This signal is in the same clock domain as `clk_i`.
-The `idle_o` signal is high when OTBN [is idle or locked](#operational-states), no new memory scrambling key is pending and no secure wipe is running, and low otherwise.
+The `idle_o` signal is high when OTBN [is idle or locked](#operational-states), no new memory scrambling key is pending, no secure wipe is running and no session is open on the [KMAC interface](#kmac-interface), and low otherwise.
 
 OTBN also exposes another version of the idle signal as `idle_otp_o`.
 This works analogously, but is in the same clock domain as `clk_otp_i`.
@@ -1139,9 +1139,10 @@ Before the first instruction of an execution started with a sensitive key is fet
 OTBN computes the SHA3-256 hash of the first [`EXP_IMEM_DIGEST_LEN`](registers.md#exp_imem_digest_len) words of IMEM through the [KMAC interface](#kmac-interface) and compares it against [`EXP_IMEM_DIGEST`](registers.md#exp_imem_digest).
 - If both match, the execution continues with fetching the instruction at address zero.
 - If they differ, OTBN raises a `BAD_INTERNAL_STATE` fatal error and no instruction is executed.
-  OTBN raises the same error if the KMAC HWIP returns an error or ends the session of the check early.
+  OTBN raises the same error if the KMAC HWIP returns an error.
+- If an IMEM word fails its integrity check, OTBN raises a `REG_INTG_VIOLATION` fatal error and no instruction is executed.
 
-If OTBN locks during the check, the check ends without raising this error.
+If OTBN locks during the check, the check ends without raising an error and the secure wipe terminates its KMAC session.
 
 OTBN skips the check if [`EXP_IMEM_DIGEST_SKIP`](registers.md#exp_imem_digest_skip) is `kMultiBitBool4True` when the check starts.
 Later changes to [`EXP_IMEM_DIGEST_SKIP`](registers.md#exp_imem_digest_skip) do not affect the running execution.

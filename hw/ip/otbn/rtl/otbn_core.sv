@@ -422,6 +422,10 @@ module otbn_core
     .start_i,
     .escalate_en_i(start_stop_escalate_en),
 
+    // TODO: Connect the IMEM digest check.
+    .imem_chk_req_o(),
+    .exec_allowed_i(MuBi4True),
+
     .controller_start_o(controller_start),
 
     .urnd_reseed_req_o  (urnd_reseed_req),

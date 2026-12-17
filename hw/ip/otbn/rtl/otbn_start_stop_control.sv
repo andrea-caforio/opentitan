@@ -10,6 +10,7 @@
  *
  * pre-start actions:
  *  - Seed LFSR for URND
+ *  - Run the IMEM digest check if it is required
  *
  * post-stop actions:
  *  - Internal Secure Wipe
@@ -35,6 +36,9 @@ module otbn_start_stop_control
 
   input  logic   start_i,
   input  mubi4_t escalate_en_i,
+  // High while the IMEM digest check must run. A falling edge without exec_allowed_i aborts it.
+  output logic   imem_chk_req_o,
+  input  mubi4_t exec_allowed_i,
 
   output logic controller_start_o,
 
@@ -117,6 +121,9 @@ module otbn_start_stop_control
   assign esc_request   = mubi4_test_true_loose(escalate_en_i);
   assign stop          = esc_request | secure_wipe_req_i;
   assign should_lock_d = should_lock_q | esc_request;
+
+  logic exec_allowed;
+  assign exec_allowed = mubi4_test_true_strict(exec_allowed_i);
 
   // Only if SecSkipUrndReseedAtStart is set, the controller start pulse is sent
   // one cycle after leaving the Halt state.
@@ -225,7 +232,7 @@ module otbn_start_stop_control
             // We are not stopping and we don't have to wipe after the current URND refresh is
             // ack'd, so we wait for the ACK and then start executing.
             if (urnd_reseed_ack_i || skip_reseed_q) begin
-              state_d = OtbnStartStopStateRunning;
+              state_d = exec_allowed ? OtbnStartStopStateRunning : OtbnStartStopStateWaitImemChk;
             end
           end else begin
             // We are not stopping but should wipe after the current URND refresh is ack'd, so we
@@ -236,6 +243,15 @@ module otbn_start_stop_control
               state_d = OtbnStartStopSecureWipeWdrUrnd;
             end
           end
+        end
+      end
+      OtbnStartStopStateWaitImemChk: begin
+        if (should_lock_d) begin
+          allow_secure_wipe     = 1'b1;
+          secure_wipe_running_d = 1'b1;
+          state_d               = OtbnStartStopSecureWipeWdrUrnd;
+        end else if (exec_allowed) begin
+          state_d = OtbnStartStopStateRunning;
         end
       end
       OtbnStartStopStateRunning: begin
@@ -382,6 +398,10 @@ module otbn_start_stop_control
       mubi_err_d = 1'b1;
       state_d = OtbnStartStopStateLocked;
     end
+    if (mubi4_test_invalid(exec_allowed_i)) begin
+      mubi_err_d = 1'b1;
+      state_d = OtbnStartStopStateLocked;
+    end
     if (mubi4_test_invalid(wipe_after_urnd_refresh_q)) begin
       wipe_after_urnd_refresh_d = MuBi4False;
       mubi_err_d = 1'b1;
@@ -389,11 +409,16 @@ module otbn_start_stop_control
     end
   end
 
+  assign imem_chk_req_o = (state_q == OtbnStartStopStateWaitImemChk) & ~should_lock_d &
+                          ~exec_allowed;
+
   // Logic separate from main FSM code to avoid false combinational loop warning from verilator
   assign controller_start_o =
-    // The controller start pulse is fired when finishing the initial URND reseed.
+    // The controller start pulse is fired when finishing the initial URND reseed and, if required,
+    // the IMEM digest check.
     ((state_q == OtbnStartStopStateUrndRefresh) & (urnd_reseed_ack_i | skip_reseed_q) &
-      mubi4_test_false_strict(wipe_after_urnd_refresh_q));
+      mubi4_test_false_strict(wipe_after_urnd_refresh_q) & exec_allowed) |
+    ((state_q == OtbnStartStopStateWaitImemChk) & ~should_lock_d & exec_allowed);
 
   assign addr_cnt_d = addr_cnt_inc ? (addr_cnt_q + 6'd1) : 6'd0;
 
@@ -476,6 +501,7 @@ module otbn_start_stop_control
       state_q inside {OtbnStartStopStateInitial,
                       OtbnStartStopStateHalt,
                       OtbnStartStopStateUrndRefresh,
+                      OtbnStartStopStateWaitImemChk,
                       OtbnStartStopStateRunning,
                       OtbnStartStopSecureWipeWdrUrnd,
                       OtbnStartStopSecureWipeAccModBaseUrnd,
@@ -483,6 +509,8 @@ module otbn_start_stop_control
                       OtbnStartStopSecureWipeAllZero,
                       OtbnStartStopSecureWipeComplete,
                       OtbnStartStopStateLocked})
+
+  `ASSERT(ControllerStartOnlyIfExecAllowed_A, controller_start_o |-> exec_allowed)
 
   `ASSERT(StartSecureWipeImpliesRunning_A,
           $rose(secure_wipe_req_i) |-> (state_q == OtbnStartStopStateRunning))

@@ -44,6 +44,7 @@ filesets:
       - rtl/otbn_mask_accelerator.sv
       - rtl/otbn_keymgr_if.sv
       - rtl/otbn_kmac_if.sv
+      - rtl/otbn_imem_chk.sv
       - rtl/otbn_mod_result_selector.sv
       - rtl/otbn_loop_controller.sv
       - rtl/otbn_stack.sv

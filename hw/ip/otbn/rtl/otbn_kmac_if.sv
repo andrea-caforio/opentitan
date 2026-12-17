@@ -125,53 +125,6 @@ module otbn_kmac_if
     ReqDataOff = 2'b10
   } otbn_kmac_req_data_sel_e;
 
-  typedef struct packed {
-    logic close;
-    logic done;
-    logic proc;
-    logic send;
-    logic start;
-  } kmac_cmd_t;
-
-  typedef struct packed {
-    kmac_pkg::app_mode_e        mode;
-    sha3_pkg::keccak_strength_e kstrength;
-    logic                       en_xof;
-  } kmac_cfg_t;
-
-  typedef struct packed {
-    logic msg_write_error;
-    logic ctrl_error;
-    logic rsp_error;
-    logic rsp_valid;
-    logic ready;
-  } kmac_status_t;
-
-  // KMAC_CTRL only holds the command bits, the remaining bits are reserved.
-  localparam int unsigned CtrlRsvdW = 32 - $bits(kmac_cmd_t);
-
-  typedef struct packed {
-    logic [CtrlRsvdW-1:0] rsvd;
-    kmac_cmd_t            cmd;
-  } ispr_kmac_ctrl_t;
-
-  // KMAC_CFG holds the session configuration. The fields are doubled for redundancy. The offset is
-  // there to start the upper fields at a power of two bit position (makes SW simpler to read).
-  localparam int unsigned CfgW       = $bits(kmac_cfg_t);
-  localparam int unsigned CfgOffsetW = 16;
-
-  typedef struct packed {
-    logic [31-CfgOffsetW-CfgW:0] rsvd_upper;
-    kmac_cfg_t                   cfg_upper;
-    logic [CfgOffsetW-CfgW-1:0]  rsvd_lower;
-    kmac_cfg_t                   cfg_lower;
-  } ispr_kmac_cfg_t;
-
-  typedef struct packed {
-    logic [31-$bits(kmac_status_t):0] rsvd;
-    kmac_status_t                     status;
-  } ispr_kmac_status_t;
-
   // CSR signals
   logic [31:0] kmac_strb_q;
   logic [31:0] kmac_strb_d;

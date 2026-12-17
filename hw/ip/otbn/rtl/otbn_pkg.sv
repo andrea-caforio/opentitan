@@ -785,6 +785,54 @@ package otbn_pkg;
     OtbnStateLocked      = 5'b11101
   } otbn_state_e;
 
+  // KMAC interface CSRs
+  typedef struct packed {
+    logic close;
+    logic done;
+    logic proc;
+    logic send;
+    logic start;
+  } kmac_cmd_t;
+
+  typedef struct packed {
+    kmac_pkg::app_mode_e        mode;
+    sha3_pkg::keccak_strength_e kstrength;
+    logic                       en_xof;
+  } kmac_cfg_t;
+
+  typedef struct packed {
+    logic msg_write_error;
+    logic ctrl_error;
+    logic rsp_error;
+    logic rsp_valid;
+    logic ready;
+  } kmac_status_t;
+
+  // KMAC_CTRL only holds the command bits, the remaining bits are reserved.
+  localparam int unsigned KmacCtrlRsvdW = 32 - $bits(kmac_cmd_t);
+
+  typedef struct packed {
+    logic [KmacCtrlRsvdW-1:0] rsvd;
+    kmac_cmd_t                cmd;
+  } ispr_kmac_ctrl_t;
+
+  // KMAC_CFG holds the session configuration. The fields are doubled for redundancy. The offset is
+  // there to start the upper fields at a power of two bit position (makes SW simpler to read).
+  localparam int unsigned KmacCfgW       = $bits(kmac_cfg_t);
+  localparam int unsigned KmacCfgOffsetW = 16;
+
+  typedef struct packed {
+    logic [31-KmacCfgOffsetW-KmacCfgW:0] rsvd_upper;
+    kmac_cfg_t                           cfg_upper;
+    logic [KmacCfgOffsetW-KmacCfgW-1:0]  rsvd_lower;
+    kmac_cfg_t                           cfg_lower;
+  } ispr_kmac_cfg_t;
+
+  typedef struct packed {
+    logic [31-$bits(kmac_status_t):0] rsvd;
+    kmac_status_t                     status;
+  } ispr_kmac_status_t;
+
   // States for start_stop_controller
   // Encoding generated at commit 8e0414b5fc using Python 3.10.19 with:
   // $ ./util/design/sparse-fsm-encode.py --language=sv \

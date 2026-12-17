@@ -9,7 +9,9 @@ filesets:
   files_pkg:
     depend:
       - lowrisc:prim:assert
+      - lowrisc:ip:kmac_pkg
       - lowrisc:ip:otp_ctrl_pkg
+      - lowrisc:ip:sha3
     files:
       - rtl/otbn_reg_pkg.sv
       - rtl/otbn_pkg.sv
